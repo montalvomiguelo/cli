@@ -1,26 +1,31 @@
-import {hasRequiredThemeDirectories, mountThemeFileSystem} from '../utilities/theme-fs.js'
-import {ensureDirectoryConfirmed} from '../utilities/theme-ui.js'
-import {setupDevServer} from '../utilities/theme-environment/theme-environment.js'
-import {DevServerContext, ErrorOverlayMode, LiveReload} from '../utilities/theme-environment/types.js'
-import {isStorefrontPasswordProtected} from '../utilities/theme-environment/storefront-session.js'
-import {ensureValidPassword} from '../utilities/theme-environment/storefront-password-prompt.js'
-import {emptyThemeExtFileSystem} from '../utilities/theme-fs-empty.js'
-import {initializeDevServerSession} from '../utilities/theme-environment/dev-server-session.js'
-import {renderSuccess, renderWarning} from '@shopify/cli-kit/node/ui'
-import {AdminSession} from '@shopify/cli-kit/node/session'
-import {Theme} from '@shopify/cli-kit/node/themes/types'
-import {checkPortAvailability, getAvailableTCPPort} from '@shopify/cli-kit/node/tcp'
-import {AbortError} from '@shopify/cli-kit/node/error'
-import {openURL} from '@shopify/cli-kit/node/system'
-import {debounce} from '@shopify/cli-kit/common/function'
+import { hasRequiredThemeDirectories, mountThemeFileSystem } from '../utilities/theme-fs.js'
+import { ensureDirectoryConfirmed } from '../utilities/theme-ui.js'
+import { setupDevServer } from '../utilities/theme-environment/theme-environment.js'
+import { DevServerContext, ErrorOverlayMode, LiveReload } from '../utilities/theme-environment/types.js'
+import { isStorefrontPasswordProtected } from '../utilities/theme-environment/storefront-session.js'
+import { ensureValidPassword } from '../utilities/theme-environment/storefront-password-prompt.js'
+import { emptyThemeExtFileSystem } from '../utilities/theme-fs-empty.js'
+import { initializeDevServerSession } from '../utilities/theme-environment/dev-server-session.js'
+import { renderSuccess, renderWarning } from '@shopify/cli-kit/node/ui'
+import { AdminSession } from '@shopify/cli-kit/node/session'
+import { Theme } from '@shopify/cli-kit/node/themes/types'
+import { checkPortAvailability, getAvailableTCPPort } from '@shopify/cli-kit/node/tcp'
+import { AbortError, BugError } from '@shopify/cli-kit/node/error'
+import { openURL } from '@shopify/cli-kit/node/system'
+import { debounce } from '@shopify/cli-kit/common/function'
 import chalk from '@shopify/cli-kit/node/colors'
 import readline from 'readline'
+import { fanoutHooks } from '@shopify/cli-kit/node/plugins' // Use this for the hook system
+import { Config } from '@oclif/core'
+import { TunnelClient } from '@shopify/cli-kit/node/plugins/tunnel'
+import { outputDebug } from '@shopify/cli-kit/node/output'
 
 const DEFAULT_HOST = '127.0.0.1'
 const DEFAULT_PORT = '9292'
 
 interface DevOptions {
   adminSession: AdminSession
+  commandConfig: Config,
   directory: string
   store: string
   password?: string
@@ -40,6 +45,44 @@ interface DevOptions {
 }
 
 export async function dev(options: DevOptions) {
+  const port = options.port ?? String(await getAvailableTCPPort(Number(DEFAULT_PORT)))
+
+  const hooks = await fanoutHooks(options.commandConfig, 'tunnel_start', {
+    port: Number(port),
+    provider: 'cloudflare'
+  })
+
+  const results = Object.values(hooks).filter(
+    (tunnelResponse) => !tunnelResponse?.isErr() || tunnelResponse.error.type !== 'invalid-provider',
+  )
+
+  if (results.length > 1) throw new BugError(`Multiple tunnel plugins for cloudflare found`)
+
+  const first = results[0]
+  if (!first) throw new BugError(`We couldn't find the cloudflare tunnel plugin`)
+
+  if (first.isErr()) {
+    throw new AbortError(`cloudflare failed to start the tunnel.\n${first.error.message}`, [
+      'What to try:',
+      {
+        list: {
+          items: [
+            ['Try to run the command again'],
+            ['Add the flag', { command: '--tunnel-url {URL}' }, 'to use a custom tunnel URL'],
+          ],
+        },
+      },
+    ])
+  }
+
+  if (!first) throw new BugError(`We couldn't find the cloudflare tunnel plugin`)
+
+  const tunnelClient = first.value
+
+  const frontendUrl = await pollTunnelURL(tunnelClient)
+
+  console.log({ frontendUrl })
+
   if (!(await hasRequiredThemeDirectories(options.directory)) && !(await ensureDirectoryConfirmed(options.force))) {
     return
   }
@@ -83,8 +126,6 @@ export async function dev(options: DevOptions) {
       `Port ${options.port} is not available. Try a different port or remove the --port flag to use an available port.`,
     )
   }
-
-  const port = options.port ?? String(await getAvailableTCPPort(Number(DEFAULT_PORT)))
 
   const urls = {
     local: `http://${host}:${port}`,
@@ -236,5 +277,32 @@ export function renderLinks(urls: {local: string; giftCard: string; themeEditor:
         },
       ],
     ],
+  })
+}
+
+/**
+ * Poll the tunnel provider every 0.5 until an URL or error is returned.
+ */
+async function pollTunnelURL(tunnelClient: TunnelClient): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    let retries = 0
+    const pollTunnelStatus = async () => {
+      const result = tunnelClient.getTunnelStatus()
+      outputDebug(`Polling tunnel status for ${tunnelClient.provider} (attempt ${retries}): ${result.status}`)
+      if (result.status === 'error') return reject(new AbortError(result.message, result.tryMessage))
+      if (result.status === 'connected') {
+        resolve(result.url)
+      } else {
+        retries += 1
+        startPolling()
+      }
+    }
+    const startPolling = () => {
+      // eslint-disable-next-line @typescript-eslint/no-misused-promises
+      setTimeout(pollTunnelStatus, 500)
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-floating-promises
+    pollTunnelStatus()
   })
 }
