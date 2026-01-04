@@ -156,7 +156,7 @@ export function injectCdnProxy(originalContent: string, ctx: DevServerContext) {
 }
 
 function patchBaseUrlAttributes(html: string, ctx: DevServerContext) {
-  const newBaseUrl = `http://${ctx.options.host}:${ctx.options.port}`
+  const newBaseUrl = ctx.tunnelUrl ?? `http://${ctx.options.host}:${ctx.options.port}`
   const dataBaseUrlRE = new RegExp(`data-base-url=["']((?:https?:)?//${getStoreFqdnForRegEx(ctx)})[^"']*?["']`, 'g')
 
   return html.replace(dataBaseUrlRE, (match, m1) => match.replace(m1, newBaseUrl))

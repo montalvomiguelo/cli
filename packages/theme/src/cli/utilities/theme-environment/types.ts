@@ -91,6 +91,11 @@ export interface DevServerContext {
   lastRequestedPath: string
 
   /**
+   * URL of the public tunnel, if one is established.
+   */
+  tunnelUrl?: string
+
+  /**
    * Additional options for the development server.
    */
   options: {

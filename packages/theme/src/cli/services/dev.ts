@@ -129,6 +129,7 @@ export async function dev(options: DevOptions) {
 
   const urls = {
     local: `http://${host}:${port}`,
+    public: frontendUrl,
     giftCard: `http://${host}:${port}/gift_cards/[store_id]/preview`,
     themeEditor: `https://${options.store}/admin/themes/${options.theme.id}/editor?hr=${port}`,
     preview: `https://${options.store}/?preview_theme_id=${options.theme.id}`,
@@ -148,6 +149,7 @@ export async function dev(options: DevOptions) {
     directory: options.directory,
     type: 'theme',
     lastRequestedPath: '',
+    tunnelUrl: frontendUrl,
     options: {
       themeEditorSync: options['theme-editor-sync'],
       host,
@@ -232,7 +234,7 @@ function handleOpenURLError(message: string) {
   }
 }
 
-export function renderLinks(urls: {local: string; giftCard: string; themeEditor: string; preview: string}) {
+export function renderLinks(urls: { local: string; public?: string, giftCard: string; themeEditor: string; preview: string }) {
   renderSuccess({
     body: [
       {
@@ -244,6 +246,11 @@ export function renderLinks(urls: {local: string; giftCard: string; themeEditor:
                 url: urls.local,
               },
             },
+            ...(urls.public ? [{
+              link: {
+                url: urls.public,
+              }
+            }] : []),
           ],
         },
       },
