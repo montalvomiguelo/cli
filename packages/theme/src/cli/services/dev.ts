@@ -129,7 +129,7 @@ export async function dev(options: DevOptions) {
 
   const urls = {
     local: `http://${host}:${port}`,
-    public: frontendUrl,
+    public: `${frontendUrl}?hr=true`,
     giftCard: `http://${host}:${port}/gift_cards/[store_id]/preview`,
     themeEditor: `https://${options.store}/admin/themes/${options.theme.id}/editor?hr=${port}`,
     preview: `https://${options.store}/?preview_theme_id=${options.theme.id}`,
